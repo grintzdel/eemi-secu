@@ -13,12 +13,23 @@ vehiclesRouter.get("/", requireAuth, async (req, res) => {
   res.json(vehicles);
 });
 
+// Check ownership (anti-IDOR).
 vehiclesRouter.get("/:id", requireAuth, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ message: "Invalid id" });
+    return;
+  }
   const vehicle = await prisma.vehicle.findUnique({
-    where: { id: Number(req.params.id) },
+    where: { id },
     include: { owner: true, orders: true }
   });
   if (!vehicle) {
+    res.status(404).json({ message: "Vehicle not found" });
+    return;
+  }
+  if (vehicle.ownerId !== req.user!.id && !req.user!.isAdmin) {
+    // 404 plutôt que 403 — n'expose pas l'existence d'une ressource hors scope.
     res.status(404).json({ message: "Vehicle not found" });
     return;
   }

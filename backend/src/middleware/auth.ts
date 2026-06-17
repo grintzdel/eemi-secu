@@ -19,8 +19,8 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
   try {
     req.user = verifyToken(header.slice(7));
     next();
-  } catch (error) {
-    req.user = undefined;
-    res.status(401).json({ message: "Invalid token", detail: String(error) });
+  } catch {
+    // Plus de détail d'erreur leaké (anti information disclosure).
+    res.status(401).json({ message: "Invalid token" });
   }
 }

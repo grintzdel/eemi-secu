@@ -2,17 +2,8 @@ import { Router } from "express";
 
 export const debugRouter = Router();
 
+// La route /debug/error exposait stack trace, CWD et version Node
+// (Information Disclosure). On la neutralise.
 debugRouter.get("/error", (_req, res) => {
-  try {
-    throw new Error("GarageHub debug route failure");
-  } catch (error) {
-    const err = error as Error;
-    res.status(500).json({
-      name: err.name,
-      message: err.message,
-      stack: err.stack,
-      cwd: process.cwd(),
-      node: process.version
-    });
-  }
+  res.status(404).json({ message: "Not found" });
 });

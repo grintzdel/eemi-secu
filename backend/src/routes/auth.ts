@@ -1,21 +1,31 @@
 import { Router } from "express";
+import bcrypt from "bcryptjs";
 import { prisma } from "../lib/prisma.js";
 import { signToken } from "../lib/auth.js";
 import { requireAuth } from "../middleware/auth.js";
 
 export const authRouter = Router();
 
-authRouter.post("/login", async (req, res) => {
-  const { email, password } = req.body;
-  const user = await prisma.user.findUnique({ where: { email } });
+const sanitize = <T extends { passwordHash?: string; internalNote?: string | null }>(user: T) => {
+  const { passwordHash, internalNote, ...safe } = user;
+  return safe;
+};
 
-  if (!user) {
-    res.status(401).json({ message: "Email not found" });
+authRouter.post("/login", async (req, res) => {
+  const { email, password } = req.body ?? {};
+
+  if (typeof email !== "string" || typeof password !== "string") {
+    res.status(400).json({ message: "Invalid credentials" });
     return;
   }
 
-  if (user.passwordHash !== password) {
-    res.status(401).json({ message: "Incorrect password" });
+  const user = await prisma.user.findUnique({ where: { email } });
+
+  // Réponse identique pour user inconnu OU mauvais mot de passe — empêche
+  // l'énumération d'emails.
+  const ok = user ? await bcrypt.compare(password, user.passwordHash) : false;
+  if (!user || !ok) {
+    res.status(401).json({ message: "Invalid credentials" });
     return;
   }
 
@@ -26,7 +36,7 @@ authRouter.post("/login", async (req, res) => {
     isAdmin: user.isAdmin
   });
 
-  res.json({ token, user });
+  res.json({ token, user: sanitize(user) });
 });
 
 authRouter.post("/logout", (_req, res) => {
@@ -35,13 +45,24 @@ authRouter.post("/logout", (_req, res) => {
 
 authRouter.get("/me", requireAuth, async (req, res) => {
   const user = await prisma.user.findUnique({ where: { id: req.user!.id } });
-  res.json(user);
+  if (!user) {
+    res.status(404).json({ message: "User not found" });
+    return;
+  }
+  res.json(sanitize(user));
 });
 
+// Whitelist stricte des champs modifiables : empêche le mass-assignment
+// de `role`, `isAdmin`, `passwordHash`.
 authRouter.put("/me", requireAuth, async (req, res) => {
+  const { displayName, phone } = req.body ?? {};
+  const data: Record<string, string> = {};
+  if (typeof displayName === "string") data.displayName = displayName;
+  if (typeof phone === "string") data.phone = phone;
+
   const user = await prisma.user.update({
     where: { id: req.user!.id },
-    data: req.body
+    data
   });
-  res.json(user);
+  res.json(sanitize(user));
 });
