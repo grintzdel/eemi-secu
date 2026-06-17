@@ -74,6 +74,7 @@ jobs:
             p/javascript
             p/typescript
             p/nodejs
+            p/vue
             p/secrets
           generateSarif: "1"
           auditOn: push
