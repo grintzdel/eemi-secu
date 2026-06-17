@@ -1,12 +1,15 @@
 import { PrismaClient } from "@prisma/client";
 
+// FAIL volontaire : le champ `passwordHash` du modèle stocke ici un
+// plaintext ("Password123!"). La route /api/auth/login fait ensuite une
+// comparaison directe (===) au lieu d'un bcrypt.compare → exploit trivial.
+// La branche `secure` remplace ce comportement par bcrypt.
 const prisma = new PrismaClient();
 
 async function main() {
   await prisma.comment.deleteMany();
   await prisma.repairOrder.deleteMany();
   await prisma.vehicle.deleteMany();
-  await prisma.note.deleteMany();
   await prisma.user.deleteMany();
 
   const user1 = await prisma.user.create({
