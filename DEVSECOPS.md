@@ -9,14 +9,14 @@
 ## 1. Présentation du pipeline
 
 L'objectif est d'intégrer la sécurité **dès la phase de commit** (shift-left)
-sur le projet GarageHub (Express + Next.js + Prisma), via un workflow GitHub
-Actions qui exécute automatiquement quatre familles de contrôles sur chaque
-push et chaque pull request :
+sur le projet GarageHub (Express + Vue 3 + Vite + Prisma), via un workflow
+GitHub Actions qui exécute automatiquement quatre familles de contrôles sur
+chaque push et chaque pull request :
 
 | Phase | Contrôle | Outil | Bloquant |
 |-------|----------|-------|----------|
 | 2 | SCA (dépendances) | `npm audit --audit-level=high` | ✅ |
-| 3 | SAST (code source) | Semgrep (`p/owasp-top-ten`, `p/javascript`, `p/typescript`, `p/nodejs`, `p/secrets`) | ✅ |
+| 3 | SAST (code source) | Semgrep (`p/owasp-top-ten`, `p/javascript`, `p/typescript`, `p/nodejs`, `p/vue`, `p/secrets`) | ✅ |
 | 4 | Secret Scanning | Gitleaks | ✅ |
 | 5 | DAST (runtime) | OWASP ZAP Baseline | ⚠️ (artefact uniquement) |
 
@@ -77,30 +77,30 @@ Résumé :
 
 ### SCA — `npm audit`
 
-Le frontend pointe **plusieurs CVE high** sur Next.js / glob / postcss :
+Vue 3 + Vite ont une surface d'attaque dépendances réduite vs Next.js.
+Aucune CVE high attendue à la baseline ; le job sert à attraper les régressions
+ultérieures (ex. mise à jour `vite` ou `vue-router` avec une CVE notée high).
 
 ```
-glob              high      Command injection (GHSA-5j98-mcp5-4vw2)
-next              high      DoS, cache poisoning, XSS, SSRF (multiples avis)
-postcss           moderate  XSS via Unescaped </style>
+# audit attendu côté frontend (varie selon le lockfile généré)
+found 0 vulnerabilities
 ```
-
-Total : **4 high + 1 moderate**.
 
 Le backend n'a actuellement aucune CVE remontée par `npm audit`, mais le
 pipeline reste utile pour détecter les futures CVE introduites.
 
 ### SAST — Semgrep (déclenchements attendus)
 
-Avec `p/owasp-top-ten` + `p/javascript` + `p/nodejs` + `p/secrets`, les
-findings attendus sont au minimum :
+Avec `p/owasp-top-ten` + `p/javascript` + `p/typescript` + `p/nodejs` +
+`p/vue` + `p/secrets`, les findings attendus sont au minimum :
 
 - `nodejs-command-injection` sur `exec(\`ping ${host}\`)` (`diagnostic.ts`)
 - `tainted-sql-string` sur `$queryRawUnsafe(... + q + ...)` (`search.ts`)
 - `detected-generic-api-key` sur `STRIPE_SECRET_KEY = "sk_live_…"`
   (`lib/auth.ts`)
-- `detected-aws-access-key-id` sur `AKIAIOSFODNN7EXAMPLE` (`lib/auth.ts`)
-- `react-dangerouslysetinnerhtml` éventuel côté front si présent.
+- `detected-aws-access-key-id` sur la fake key AKIA (`lib/auth.ts`)
+- `vue-v-html` ou règle XSS équivalente sur `<div v-html="comment.content">`
+  (`frontend/src/components/CommentList.vue`).
 
 ### Secret Scanning — Gitleaks
 

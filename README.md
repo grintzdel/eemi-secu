@@ -2,7 +2,7 @@
 
 GarageHub est une mini-plateforme SaaS de gestion de véhicules et d'interventions garage.
 
-L'application contient un frontend Next.js et une API Express séparée.
+L'application contient un frontend Vue 3 (Vite) et une API Express séparée.
 
 ## Prérequis
 
@@ -37,7 +37,7 @@ copy .env.example .env.local
 Variables principales:
 
 ```bash
-NEXT_PUBLIC_API_URL=http://localhost:4000
+VITE_API_URL=http://localhost:4000
 DATABASE_URL="file:./dev.db"
 PORT=4000
 ```
