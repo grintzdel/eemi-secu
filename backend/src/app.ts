@@ -1,5 +1,6 @@
-import express from "express";
+import express, { type NextFunction, type Request, type Response } from "express";
 import cors from "cors";
+import helmet from "helmet";
 import { authRouter } from "./routes/auth.js";
 import { usersRouter } from "./routes/users.js";
 import { vehiclesRouter } from "./routes/vehicles.js";
@@ -23,18 +24,25 @@ app.use(
   })
 );
 
-// Headers de sécurité minimaux (signalés par ZAP / OWASP).
-app.use((_req, res, next) => {
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("X-Frame-Options", "DENY");
-  res.setHeader("Referrer-Policy", "no-referrer");
-  res.setHeader(
-    "Content-Security-Policy",
-    "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
-  );
-  res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
-  next();
-});
+// Helmet applique CSP / HSTS / X-Frame-Options / X-Content-Type-Options /
+// Referrer-Policy / Cross-Origin-* avec des defaults à jour vs OWASP.
+// Plus simple et plus exhaustif que notre middleware custom précédent.
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+        baseUri: ["'none'"]
+      }
+    },
+    strictTransportSecurity: {
+      maxAge: 31536000,
+      includeSubDomains: true
+    },
+    referrerPolicy: { policy: "no-referrer" }
+  })
+);
 
 app.disable("x-powered-by");
 app.use(express.json({ limit: "100kb" }));
@@ -51,3 +59,11 @@ app.use("/api/search", searchRouter);
 app.use("/api/diagnostic", diagnosticRouter);
 app.use("/api/debug", debugRouter);
 app.use("/api/config", configRouter);
+
+// Handler global — intercepte toute exception non catchée avant que la
+// stack par défaut d'Express ne fuite (cwd, ligne, version Node).
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  console.error("[error]", err);
+  res.status(500).json({ message: "Internal error" });
+});

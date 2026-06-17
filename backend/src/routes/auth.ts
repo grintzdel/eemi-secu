@@ -1,17 +1,23 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
+import rateLimit from "express-rate-limit";
 import { prisma } from "../lib/prisma.js";
 import { signToken } from "../lib/auth.js";
+import { sanitizeUser } from "../lib/sanitize.js";
 import { requireAuth } from "../middleware/auth.js";
 
 export const authRouter = Router();
 
-const sanitize = <T extends { passwordHash?: string; internalNote?: string | null }>(user: T) => {
-  const { passwordHash, internalNote, ...safe } = user;
-  return safe;
-};
+// Anti brute-force : 10 tentatives par IP et par fenêtre de 15 min.
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: "Too many login attempts, retry later." }
+});
 
-authRouter.post("/login", async (req, res) => {
+authRouter.post("/login", loginLimiter, async (req, res) => {
   const { email, password } = req.body ?? {};
 
   if (typeof email !== "string" || typeof password !== "string") {
@@ -36,7 +42,7 @@ authRouter.post("/login", async (req, res) => {
     isAdmin: user.isAdmin
   });
 
-  res.json({ token, user: sanitize(user) });
+  res.json({ token, user: sanitizeUser(user) });
 });
 
 authRouter.post("/logout", (_req, res) => {
@@ -49,7 +55,7 @@ authRouter.get("/me", requireAuth, async (req, res) => {
     res.status(404).json({ message: "User not found" });
     return;
   }
-  res.json(sanitize(user));
+  res.json(sanitizeUser(user));
 });
 
 // Whitelist stricte des champs modifiables : empêche le mass-assignment
@@ -64,5 +70,5 @@ authRouter.put("/me", requireAuth, async (req, res) => {
     where: { id: req.user!.id },
     data
   });
-  res.json(sanitize(user));
+  res.json(sanitizeUser(user));
 });

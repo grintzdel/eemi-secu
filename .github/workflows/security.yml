@@ -7,26 +7,29 @@ on:
       - vulnerable
       - secure
   pull_request:
+  workflow_dispatch:
+
+# Least-privilege par défaut, chaque job réhausse au besoin.
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Job 1 : SCA + SAST + Secret scanning
-  # Bloque le pipeline si une faille critique est détectée
+  # SCA — npm audit sur backend + frontend
+  # Bloque si une dépendance >= high CVE
   # ---------------------------------------------------------------------------
-  security-checks:
-    name: SCA / SAST / Secrets
+  sca:
+    name: SCA - npm audit
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      security-events: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0  # historique complet requis par Gitleaks
+      - uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: '20'
           cache: 'npm'
@@ -34,7 +37,6 @@ jobs:
             backend/package-lock.json
             frontend/package-lock.json
 
-      # ---- Install dependencies -------------------------------------------
       - name: Install backend deps
         working-directory: backend
         run: npm ci --no-audit --no-fund
@@ -43,20 +45,28 @@ jobs:
         working-directory: frontend
         run: npm ci --no-audit --no-fund
 
-      # ---- Phase 2 : SCA (Software Composition Analysis) ------------------
-      # Bloque si une dépendance avec une CVE de gravité high ou critical est trouvée
-      - name: SCA - npm audit (backend)
+      - name: npm audit (backend)
         working-directory: backend
         run: npm audit --audit-level=high
 
-      - name: SCA - npm audit (frontend)
+      - name: npm audit (frontend)
         working-directory: frontend
         run: npm audit --audit-level=high
 
-      # ---- Phase 3 : SAST (Static Application Security Testing) ------------
-      # Semgrep cherche des patterns dangereux dans le code source.
-      # `auditOn: push` force un échec du job sur les findings de Semgrep.
-      - name: SAST - Semgrep
+  # ---------------------------------------------------------------------------
+  # SAST — Semgrep avec SARIF upload vers l'onglet Security
+  # Bloque sur findings ERROR (auditOn: push)
+  # ---------------------------------------------------------------------------
+  sast:
+    name: SAST - Semgrep
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Semgrep scan
         uses: semgrep/semgrep-action@v1
         with:
           config: >-
@@ -65,33 +75,65 @@ jobs:
             p/typescript
             p/nodejs
             p/secrets
+          generateSarif: "1"
           auditOn: push
 
-      # ---- Phase 4 : Secret Scanning ---------------------------------------
-      # Gitleaks scanne le code ET l'historique Git pour des secrets exposés.
-      - name: Secret Scan - Gitleaks
+      - name: Upload Semgrep SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+
+  # ---------------------------------------------------------------------------
+  # Secret Scanning — Gitleaks (code + historique)
+  # ---------------------------------------------------------------------------
+  secrets:
+    name: Secret Scanning - Gitleaks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Gitleaks
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_UPLOAD_ARTIFACT: 'true'
 
   # ---------------------------------------------------------------------------
-  # Job 2 : DAST avec OWASP ZAP
-  # Lance le backend et scanne dynamiquement les endpoints HTTP
+  # Dependency Review — bloque les PR introduisant de nouvelles CVE high
+  # (ne tourne que sur pull_request)
+  # ---------------------------------------------------------------------------
+  dependency-review:
+    name: Dependency Review (PR only)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+
+  # ---------------------------------------------------------------------------
+  # DAST — OWASP ZAP Baseline, attend SCA/SAST/Secrets pour ne pas brûler du CI
   # ---------------------------------------------------------------------------
   dast:
     name: DAST - OWASP ZAP Baseline
     runs-on: ubuntu-latest
-    needs: security-checks
+    needs: [sca, sast, secrets]
     permissions:
       contents: read
-      issues: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: '20'
           cache: 'npm'
@@ -112,22 +154,20 @@ jobs:
         env:
           JWT_SECRET: ci-test-secret-do-not-use-in-prod
           PORT: '4000'
-          NODE_ENV: production
         run: |
-          nohup npm run dev > /tmp/backend.log 2>&1 &
+          nohup npx tsx src/server.ts > /tmp/backend.log 2>&1 &
           echo $! > /tmp/backend.pid
 
       - name: Wait for backend
         run: npx wait-on http://localhost:4000/api/health -t 60000
 
-      # Le scan baseline ZAP signale les problèmes courants (CSP, headers,
-      # cookies, info disclosure...) sans exécuter d'attaques actives.
-      - name: DAST - OWASP ZAP Baseline Scan
+      # Cible la racine pour que le spider ZAP couvre toute l'API.
+      # NB: idéal serait `zap-api-scan` avec un OpenAPI, à ajouter quand le
+      # backend exposera /api/openapi.json.
+      - name: OWASP ZAP Baseline Scan
         uses: zaproxy/action-baseline@v0.12.0
         with:
-          target: 'http://localhost:4000/api/health'
-          # `-I` empêche l'action de fail le job sur warnings ZAP
-          # pour qu'on puisse récupérer le rapport. On gate ensuite manuellement.
+          target: 'http://localhost:4000/'
           cmd_options: '-a -I'
           fail_action: false
           allow_issue_writing: false
@@ -145,3 +185,27 @@ jobs:
         with:
           name: backend-logs
           path: /tmp/backend.log
+
+  # ---------------------------------------------------------------------------
+  # Summary — agrège le statut des 4 contrôles dans le Step Summary
+  # ---------------------------------------------------------------------------
+  summary:
+    name: Security Summary
+    runs-on: ubuntu-latest
+    if: always()
+    needs: [sca, sast, secrets, dast]
+    steps:
+      - name: Write summary
+        run: |
+          {
+            echo "# Security CI summary"
+            echo ""
+            echo "| Job | Result |"
+            echo "|-----|--------|"
+            echo "| SCA (npm audit) | ${{ needs.sca.result }} |"
+            echo "| SAST (Semgrep)  | ${{ needs.sast.result }} |"
+            echo "| Secrets (Gitleaks) | ${{ needs.secrets.result }} |"
+            echo "| DAST (ZAP Baseline) | ${{ needs.dast.result }} |"
+            echo ""
+            echo "Branche scannée: \`${{ github.ref_name }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

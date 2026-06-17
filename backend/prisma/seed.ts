@@ -8,7 +8,6 @@ async function main() {
   await prisma.comment.deleteMany();
   await prisma.repairOrder.deleteMany();
   await prisma.vehicle.deleteMany();
-  await prisma.note.deleteMany();
   await prisma.user.deleteMany();
 
   const user1 = await prisma.user.create({

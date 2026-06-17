@@ -16,3 +16,4 @@ garagehub-secure.zip
 zap-report.html
 zap-report.json
 .DS_Store
+*.tsbuildinfo
